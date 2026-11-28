@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { openDetails } from "./navigation";
+import { clickUntil, openDetails } from "./navigation";
 import {
   addDetail,
   answer,
@@ -724,16 +724,17 @@ test("outcome conflict reload and late save preserve the selected review", async
     await page
       .getByRole("button", { name: "All conversations", exact: true })
       .click();
-    await page
-      .locator(`tr[data-call-id="${calls[1].id}"]`)
-      .getByRole("button", {
+    // WebKit can drop this click while the list re-renders around it: repeat until the review opens.
+    await clickUntil(
+      page.locator(`tr[data-call-id="${calls[1].id}"]`).getByRole("button", {
         name: `Review call ${calls[1].name}`,
         exact: true,
-      })
-      .click();
-    await expect(
-      page.getByRole("heading", { name: calls[1].name, exact: true }),
-    ).toBeVisible();
+      }),
+      () =>
+        expect(
+          page.getByRole("heading", { name: calls[1].name, exact: true }),
+        ).toBeVisible({ timeout: 3_000 }),
+    );
     release();
     await page.unrouteAll({ behavior: "wait" });
     await expect(

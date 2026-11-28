@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { goTo } from "./navigation";
+import { goTo, openDetails } from "./navigation";
 import {
   answer,
   finishCall,
@@ -135,6 +135,7 @@ test("Settings keeps the call recording rules and Review shows the test and expo
   await expect(live).toBeChecked();
   await goTo(page, "Review");
   const insights = page.getByRole("region", { name: "Insights" });
+  await openDetails(insights);
   await expect(insights).toContainText("Script test");
   await expect(insights).toContainText(
     "Naming the reason first gets past the opener.",

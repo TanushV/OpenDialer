@@ -111,16 +111,20 @@ export function Insights() {
     include_audio: true,
   });
   const [exporting, setExporting] = useState(false);
+  // Loaded only once opened: Review opens on what needs you, and these read every finished call.
+  const [open, setOpen] = useState(false);
   useEffect(() => {
+    if (!open) return;
     void api<ScriptTest>("/v1/review/variants")
       .then(setTest)
       .catch(() => undefined);
-  }, [api]);
+  }, [api, open]);
   useEffect(() => {
+    if (!open) return;
     void api<Comparison>(`/v1/review/compare?by=${by}`)
       .then(setComparison)
       .catch(() => undefined);
-  }, [api, by]);
+  }, [api, by, open]);
   async function exportCalls() {
     setExporting(true);
     try {
@@ -147,8 +151,15 @@ export function Insights() {
     }
   }
   return (
-    <section className="card padded" aria-label="Insights">
-      <h2>Insights</h2>
+    <details
+      className="card padded"
+      aria-label="Insights"
+      role="region"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <h2>Insights</h2>
+      </summary>
       {test?.test && test.arms && (
         <div aria-label="Script test">
           <h3>Script test</h3>
@@ -265,6 +276,6 @@ export function Insights() {
           {exporting ? "Exporting…" : "Export calls"}
         </button>
       </details>
-    </section>
+    </details>
   );
 }
