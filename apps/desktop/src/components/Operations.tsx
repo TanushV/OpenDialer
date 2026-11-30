@@ -49,8 +49,20 @@ type LeadImportReport = {
   duplicates: number;
   invalid: number;
   scripts_imported?: number;
+  /** A re-upload of the same list: scripts replaced, identical, kept (row had none), rows with no lead here. */
+  scripts_changed?: number;
+  scripts_unchanged?: number;
+  scripts_kept?: number;
+  not_found?: number;
   errors: { row: number; reason: string; detail?: string }[];
 };
+
+const REUPLOAD_COUNTS = [
+  "scripts_changed",
+  "scripts_unchanged",
+  "scripts_kept",
+  "not_found",
+] as const;
 
 export function LeadsPage({
   onNavigate,
@@ -80,6 +92,10 @@ export function LeadsPage({
   const [query, setQuery] = useState("");
   const [importing, setImporting] = useState(false);
   const [report, setReport] = useState<LeadImportReport | null>(null);
+  // Re-uploading a list: replace matching leads' scripts and change nothing else.
+  const [scriptsOnly, setScriptsOnly] = useState(false);
+  const [restorable, setRestorable] = useState<string | null>(null);
+  const hasScripts = headers.some((header) => /script/i.test(header));
   const [packet, setPacket] = useState<Packet | null>(null);
   const packetLead = useRef<string | null>(null);
   const packetReads = useNewestAnswer();
@@ -549,6 +565,17 @@ export function LeadsPage({
             For multiple signals, split summaries with | and dates and links
             with semicolons.
           </p>
+          {(hasScripts || scriptsOnly) && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={scriptsOnly}
+                disabled={importing}
+                onChange={(event) => setScriptsOnly(event.target.checked)}
+              />{" "}
+              Only update scripts of leads already here
+            </label>
+          )}
           <div className="button-row">
             <OpenFile
               label="Open lead list (.csv)"
@@ -583,13 +610,60 @@ export function LeadsPage({
                     campaign_id: w.campaign.id,
                     list_name: listName.trim(),
                     ...(columnMap ? { column_map: columnMap } : {}),
+                    ...(scriptsOnly ? { scripts_only: true } : {}),
                   };
                   const batches = leadImportBatches(csvData, fields);
+                  if (hasScripts || scriptsOnly) {
+                    // Say what a re-upload would change before it changes anything.
+                    const counts = {
+                      imported: 0,
+                      scripts_changed: 0,
+                      scripts_unchanged: 0,
+                      scripts_kept: 0,
+                      not_found: 0,
+                    };
+                    for (const rows of batches) {
+                      const preview = await api<LeadImportReport>(
+                        "/v1/leads/import",
+                        "POST",
+                        { ...fields, rows, preview: true },
+                        { timeoutMs: LONG_REQUEST_MS },
+                      );
+                      counts.imported += preview.imported;
+                      for (const key of REUPLOAD_COUNTS)
+                        counts[key] += preview[key] ?? 0;
+                    }
+                    if (
+                      (counts.scripts_changed || counts.not_found) &&
+                      !window.confirm(
+                        [
+                          `${counts.scripts_changed} ${counts.scripts_changed === 1 ? "script" : "scripts"} will be replaced and ${counts.scripts_unchanged} unchanged.`,
+                          counts.scripts_kept
+                            ? `${counts.scripts_kept} rows have no script and keep theirs.`
+                            : "",
+                          counts.imported
+                            ? `${counts.imported} new contacts.`
+                            : "",
+                          counts.not_found
+                            ? `${counts.not_found} rows match no lead here and are skipped.`
+                            : "",
+                          "You can restore the replaced scripts afterwards.",
+                        ]
+                          .filter(Boolean)
+                          .join(" "),
+                      )
+                    )
+                      return;
+                  }
                   const report = {
                     imported: 0,
                     duplicates: 0,
                     invalid: csvData.errors.length,
                     scripts_imported: 0,
+                    scripts_changed: 0,
+                    scripts_unchanged: 0,
+                    scripts_kept: 0,
+                    not_found: 0,
                     errors: [...csvData.errors],
                   };
                   let offset = 0;
@@ -607,6 +681,8 @@ export function LeadsPage({
                       report.duplicates += receipt.duplicates;
                       report.invalid += receipt.invalid;
                       report.scripts_imported += receipt.scripts_imported ?? 0;
+                      for (const key of REUPLOAD_COUNTS)
+                        report[key] += receipt[key] ?? 0;
                       for (const { row, reason, detail } of receipt.errors ??
                         []) {
                         report.errors.push({
@@ -636,6 +712,9 @@ export function LeadsPage({
                     setImporting(false);
                   }
                   setReport(report);
+                  setRestorable(
+                    report.scripts_changed ? fields.list_name : null,
+                  );
                   setCSV("");
                   setMappedColumns(null);
                   await refresh();
@@ -662,6 +741,39 @@ export function LeadsPage({
                   {report.scripts_imported}{" "}
                   {report.scripts_imported === 1 ? "script" : "scripts"} ready
                 </p>
+              )}
+              {!!(report.scripts_changed || report.scripts_unchanged) && (
+                <p data-testid="reupload-summary">
+                  {report.scripts_changed} replaced · {report.scripts_unchanged}{" "}
+                  unchanged
+                  {report.scripts_kept
+                    ? ` · ${report.scripts_kept} kept their script`
+                    : ""}
+                  {report.not_found
+                    ? ` · ${report.not_found} not found here`
+                    : ""}
+                </p>
+              )}
+              {restorable !== null && (
+                <button
+                  className="secondary small"
+                  onClick={() =>
+                    void run(async () => {
+                      const { restored } = await api<{ restored: number }>(
+                        "/v1/lists/restore-scripts",
+                        "POST",
+                        { campaign_id: w.campaign.id, list_name: restorable },
+                      );
+                      setRestorable(null);
+                      await reloadLeads();
+                      notice(
+                        `Restored the previous script on ${restored} ${restored === 1 ? "lead" : "leads"}.`,
+                      );
+                    })
+                  }
+                >
+                  Undo script changes
+                </button>
               )}
               {report.errors.length > 0 && (
                 <details>

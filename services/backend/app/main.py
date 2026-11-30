@@ -174,6 +174,14 @@ class ImportLeads(Strict):
     prepare: bool = False
     # Role -> {"column", "delimiter"}; omitted, the map is guessed from the headers (section 9).
     column_map: dict[str, dict[str, str | None]] | None = None
+    # Re-uploading a list: count what would change without changing it, or only replace matching leads' scripts.
+    preview: bool = False
+    scripts_only: bool = False
+
+
+class ScriptRestore(Strict):
+    campaign_id: str
+    list_name: str = Field(max_length=120)
 
 
 class HubSpotSync(Strict):
@@ -933,6 +941,11 @@ def create_app(settings=None, *, clock=None, carrier=None):
     @app.post("/v1/leads/import")
     def import_leads(data: ImportLeads, p=Depends(administrator)):
         return ops.import_leads(service, p, data.model_dump())
+
+    @app.post("/v1/lists/restore-scripts")
+    def restore_list_scripts(data: ScriptRestore, p=Depends(administrator)):
+        """Undo the last script upload for a list: each lead gets back the script it had before."""
+        return ops.restore_scripts(service, p, data.campaign_id, data.list_name.strip())
 
     @app.get("/v1/hubspot/lists")
     async def hubspot_lists(p=Depends(administrator)):

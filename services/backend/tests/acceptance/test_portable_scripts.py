@@ -132,7 +132,8 @@ def test_an_exported_file_imports_as_ready_with_the_same_wording_and_research(wo
             {
                 **row["csv"],
                 "phone": f"+1415555196{index}",
-                **{key: row[key] for key in exported["columns"]},
+                # Another computer's workspace: this workspace's lead IDs mean nothing there.
+                **{key: row[key] for key in exported["columns"] if key != "opendialer_lead_id"},
             }
             for index, row in enumerate(exported["rows"])
         ],

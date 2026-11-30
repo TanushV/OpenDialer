@@ -18,6 +18,8 @@ from app.preparation.templates import ScriptError, render, template_version
 FORMAT = "1"  # Completed-CSV format (csv_scripts.FORMAT); research columns are optional within it.
 RESEARCH_COLUMN = "script_research"
 COLUMNS = (
+    # This workspace's ID for the lead, so re-uploading the file here matches each row exactly.
+    "opendialer_lead_id",
     "script",
     "script_format",
     "script_path",
@@ -152,6 +154,7 @@ def export_list(service, p, list_name):
                     "name": lead.data.get("name"),
                     "phone": lead.data["phone"],
                     "csv": lead.data.get("csv_values") or lead.data.get("row") or {},
+                    "opendialer_lead_id": lead.id,
                     "script": markdown,
                     "script_format": FORMAT,
                     "script_path": data.get("path") or "",

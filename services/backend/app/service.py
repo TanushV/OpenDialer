@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import re
 import threading
 from datetime import timedelta
 from decimal import Decimal
@@ -27,6 +28,9 @@ from app.platform.security import ConfigStore, Sessions
 from app.privacy import event_metadata
 from app.providers.carrier import carrier_factory
 from app.providers.simulated import SimulatedCarrier
+
+# An export of this workspace carries each lead's ID, so a re-upload matches exactly (normalized header).
+LEAD_ID_KEY = "opendialerleadid"
 
 
 class AppState:
@@ -318,7 +322,69 @@ def suppressed(service, s, p, phone):
     return any(r.data["phone"] == phone and r.data.get("active", True) and r not in s.deleted for r in cache)
 
 
+class _Preview(Exception):
+    """Carries a preview's result out of its transaction, so nothing it did is kept."""
+
+    def __init__(self, result):
+        super().__init__("preview")
+        self.result = result
+
+
 def import_leads(service, p, body, *, session=None):
+    """Import a CSV list. With `preview`, the same import runs and is rolled back: the counts say what it would do.
+
+    A row matches an existing lead by its `opendialer_lead_id` (from an export of this workspace), else by phone.
+    With `scripts_only`, matching rows only get their new script; unmatched rows are reported, not created.
+    """
+    if body.get("preview") and session is None:
+        try:
+            with service.db.transaction() as s:
+                result = _import_leads(service, p, {**body, "prepare": False, "_preview": True}, session=s)
+                raise _Preview(result)
+        except _Preview as previewed:
+            return {**previewed.result, "preview": True, "leads": []}
+    return _import_leads(service, p, body, session=session)
+
+
+def _apply_script(service, s, p, lead, template, result):
+    """Replace a lead's script with an imported one, unless it is the same; the replaced one can be restored."""
+    from app.preparation.csv_scripts import script_digest, store_script_in
+
+    current = ops.script_row(service, s, p, lead)
+    state = lead.data.get("preparation") or {}
+    if (
+        current
+        and state.get("status") == "ready"
+        and current.data.get("source_digest") == script_digest(template)
+    ):
+        result["scripts_unchanged"] += 1
+        return
+    if state.get("script_id"):
+        update(lead, script_before_upload={"preparation": state, "at": service.clock().isoformat()})
+        result["scripts_changed"] += 1
+    store_script_in(service, s, p, lead, template)
+    result["scripts_imported"] += 1
+
+
+def restore_scripts(service, p, campaign_id, list_name):
+    """Undo the last script upload for a list: each lead gets back the script it had before it."""
+    restored = 0
+    with service.db.transaction() as s:
+        for lead in ops.scoped(service, s, "leads", p):
+            saved = lead.data.get("script_before_upload")
+            if (
+                not saved
+                or lead.data.get("campaign_id") != campaign_id
+                or list_name not in memberships(lead.data)
+            ):
+                continue
+            update(lead, preparation=saved["preparation"], script_before_upload=None)
+            emit(s, p["tenant_id"], "lead.updated", lead, service.clock())
+            restored += 1
+    return {"restored": restored}
+
+
+def _import_leads(service, p, body, *, session=None):
     from app.optimization.geography import AREA_STATES, normalize_state
     from app.preparation.csv_scripts import split_script, store_script_in
     from app.preparation.templates import ScriptError
@@ -332,7 +398,13 @@ def import_leads(service, p, body, *, session=None):
         "leads": [],
         "preparing": 0,
         "scripts_imported": 0,
+        # A re-upload of the same list: scripts replaced, identical, or kept because the row had none.
+        "scripts_changed": 0,
+        "scripts_unchanged": 0,
+        "scripts_kept": 0,
+        "not_found": 0,
     }
+    scripts_only = bool(body.get("scripts_only"))
     created = []
     if len(body["rows"]) > service.settings.max_import_rows:
         fail(413, "Import row limit exceeded")
@@ -366,7 +438,19 @@ def import_leads(service, p, body, *, session=None):
             for r in ops.scoped(service, s, "leads", p)
             if bool(r.data.get("test_list_contact")) == test_list
         }
+        by_id = {
+            lead.id: lead for (campaign_id, _), lead in existing.items() if campaign_id == body["campaign_id"]
+        }
         for index, raw in enumerate(body["rows"]):
+            raw = dict(raw)
+            reference = next(
+                (
+                    raw.pop(key)
+                    for key in list(raw)
+                    if re.sub(r"[\W_]+", "", str(key).casefold()) == LEAD_ID_KEY
+                ),
+                None,
+            )
             try:
                 raw, template = (raw, None) if test_list else split_script(raw)
             except ScriptError as exc:
@@ -374,17 +458,37 @@ def import_leads(service, p, body, *, session=None):
                 result["errors"].append({"row": index + 1, "reason": "INVALID_SCRIPT", "detail": str(exc)})
                 continue
             values = {**raw, **intake.csv_identity(raw, column_map)}
-            phone = normalize_phone(str(values.get("phone", "")))
-            if not phone.e164:
-                result["invalid"] += 1
-                result["errors"].append({"row": index + 1, "reason": "INVALID_PHONE"})
+            matched = by_id.get(str(reference).strip()) if reference else None
+            if matched is None:
+                phone = normalize_phone(str(values.get("phone", "")))
+                if not phone.e164:
+                    result["invalid"] += 1
+                    result["errors"].append({"row": index + 1, "reason": "INVALID_PHONE"})
+                    continue
+                state = normalize_state(values.get("state"))
+                if values.get("state") and not state and not scripts_only:
+                    result["invalid"] += 1
+                    result["errors"].append({"row": index + 1, "reason": "INVALID_STATE"})
+                    continue
+                endpoint = endpoints.get(phone.e164)
+                matched = existing.get((body["campaign_id"], endpoint.id)) if endpoint else None
+            if scripts_only:
+                # Update scripts only: an unmatched row is reported, never created; nothing else on a lead changes.
+                if matched is None:
+                    result["not_found"] += 1
+                    result["errors"].append({"row": index + 1, "reason": "NOT_IN_WORKSPACE"})
+                    continue
+                result["duplicates"] += 1
+                lead = ops.required(service, s, "leads", matched.id, p, lock=True)
+                if template:
+                    _apply_script(service, s, p, lead, template, result)
+                else:
+                    result["scripts_kept"] += 1
+                result["leads"].append(doc(lead))
                 continue
-            state = normalize_state(values.get("state"))
-            if values.get("state") and not state:
-                result["invalid"] += 1
-                result["errors"].append({"row": index + 1, "reason": "INVALID_STATE"})
-                continue
-            endpoint = endpoints.get(phone.e164)
+            if reference and matched is not None and by_id.get(str(reference).strip()) is matched:
+                # Matched by its lead ID: the lead keeps its own number even if the file's phone differs.
+                endpoint = s.get(MODELS["phone_endpoints"], matched.data["endpoint_id"])
             if not endpoint:
                 endpoint = put(
                     s,
@@ -478,9 +582,10 @@ def import_leads(service, p, body, *, session=None):
                         else fields["live_status"] or old.get("live_status"),
                     )
                 if template:
-                    store_script_in(service, s, p, duplicate, template)
-                    result["scripts_imported"] += 1
+                    _apply_script(service, s, p, duplicate, template, result)
                 else:
+                    if (duplicate.data.get("preparation") or {}).get("script_id"):
+                        result["scripts_kept"] += 1
                     emit(s, p["tenant_id"], "lead.updated", duplicate, service.clock())
                 result["leads"].append(doc(duplicate))
                 continue
@@ -567,6 +672,8 @@ def import_leads(service, p, body, *, session=None):
             now,
             {k: result[k] for k in ("imported", "duplicates", "invalid", "scripts_imported")},
         )
+    if body.get("_preview"):
+        return result
     if result["preparing"]:
         ops.prepare_tick(service, p)
     if result["imported"]:

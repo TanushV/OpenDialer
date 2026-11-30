@@ -63,6 +63,12 @@ variant (`script_variant`, `script_variant_test`) and
 in Leads marks each lead ready and shows the why-now as "checked when the script was written". Apps before 2.4.4
 import the same file and keep `script_research` as ordinary lead data.
 
+To update a list's scripts, upload the new file to the same list. Rows match their leads by `opendialer_lead_id`
+(exports from this computer carry it) or by phone. Before anything changes, the app says how many scripts it will
+replace, how many are unchanged and how many rows have no script (those leads keep theirs). Choose "Only update
+scripts of leads already here" to change nothing but the scripts and skip rows with no lead here. After the upload,
+Undo script changes puts back the scripts the list had before. Calls already made keep the script they used.
+
 To run the whole thing on a CSV without opening the app:
 `python -m app.cli generate-scripts LEADS.csv --master MASTER.md`. It imports the leads into a private workspace beside
 the output, runs this same preparation with the signed-in Codex login (`~/.codex`), waits for retries, and writes

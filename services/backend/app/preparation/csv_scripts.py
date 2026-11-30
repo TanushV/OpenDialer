@@ -94,8 +94,19 @@ def split_script(raw):
     return row, {**template, "provenance": provenance} if provenance else template
 
 
+def script_digest(template):
+    """Identity of an imported script with its research and provenance, so a re-upload of the same one changes
+    nothing (call insights follow-up: re-uploading a list)."""
+    import hashlib
+    import json
+
+    keys = ("markdown", "research", "provenance")
+    return hashlib.sha256(json.dumps({k: template.get(k) for k in keys}, sort_keys=True).encode()).hexdigest()
+
+
 def store_script_in(service, s, p, lead, template):
     now, version = service.clock(), uid()
+    digest = script_digest(template)
     provenance, research = template.get("provenance"), template.get("research")
     template = {key: value for key, value in template.items() if key not in {"provenance", "research"}}
     picks = {
@@ -140,6 +151,7 @@ def store_script_in(service, s, p, lead, template):
             "template_version": rendered["template_version"],
             "rendered": rendered,
             "created_at": now.isoformat(),
+            "source_digest": digest,
         },
         now=now,
     )

@@ -307,6 +307,7 @@ HOMES = {
     "start_test_session": "app.service",
     "save_test_contact": "app.test_list",
     "prime_retry_at": "app.scheduling.prime_time",
+    "restore_scripts": "app.service",
     "start_transcription_in": "app.telephony.workflows",
     "store_facts_in": "app.preparation.workflows",
     "store_prepared_in": "app.preparation.workflows",
