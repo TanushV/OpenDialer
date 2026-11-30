@@ -2283,4 +2283,7 @@ live check is open.
 - November 28, 2026. The call insights plan is built and OpenDialer 2.5.0 is released from `c069142` (CI green, full
   check, stress sweep 624/624 from seed `3521543373`). Open, owner-gated: Telnyx data retention (C3), applying the
   recent-call relay migration to the live project, live calls on the test line, and this Mac's update.
+- November 30, 2026. OpenDialer 2.5.1 is published from `d61fbb0`: recording sweeps once a minute, Review insights
+  loaded on open, and re-uploading a list with new scripts (preview, exact matching, scripts only, undo). Owner-gated
+  items unchanged.
 

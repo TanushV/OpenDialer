@@ -1,7 +1,7 @@
 # Call records, prime time and script tests: plan
 
 Written November 28, 2026 and approved by the owner the same day ("implement this plan end to end"), after a legal
-audit (section 4). **Status: built and released in 2.5.0. Open: Telnyx retention (C3), the relay migration on the live project, live calls.** Read this alongside [the rebuild plan](REBUILD_PLAN.md)
+audit (section 4). **Status: built; released in 2.5.0 and 2.5.1. Open: Telnyx retention (C3), the relay migration on the live project, live calls.** Read this alongside [the rebuild plan](REBUILD_PLAN.md)
 and its Status section. Build rules are section 12A of that plan: one worker, on `main`, acceptance tests first, fast
 check after each change, full check before each push. Calling rules (G10): any new blocker declares its exit in
 `calling/blockers.py` and has an in-and-out test.
@@ -353,4 +353,9 @@ Eastern leads are prime; a due callback still goes first; retries land in prime 
   released from `c069142`. Not done: C3 needs the owner's Telnyx portal sign-in; the relay migration
   `20261128120000_recent_prospect_guard.sql` is not applied to the live project (the app works without it and starts
   checking once it is); live calls to the test line need the owner on the line; this Mac is not updated.
+- November 30, 2026: OpenDialer 2.5.1 released from `d61fbb0` (CI green on all eight jobs on the first run). It runs the
+  recording sweeps at most once a minute (they had run after every background job), loads Review insights only when
+  opened, and adds re-uploading a list with new scripts: a preview of what changes, exact matching by
+  `opendialer_lead_id`, "only update scripts", identical scripts left alone, and Undo script changes. Still open, owner
+  gated: C3, the live relay migration, live calls on the test line, this Mac's update.
 
