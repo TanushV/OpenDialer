@@ -1,6 +1,12 @@
 import { AUTHORITY, expect, test, type Page, setUpAuthority } from "./fixtures";
 import { openScreening, clickUntil } from "./navigation";
-import { answer, hangUp, openLeads, saveOutcome } from "./simulation";
+import {
+  answer,
+  hangUp,
+  openLeadPacket,
+  openLeads,
+  saveOutcome,
+} from "./simulation";
 
 test("the Telnyx key is saved and checked in its own row", async ({ page }) => {
   await enter(page);
@@ -358,13 +364,7 @@ test("an imported list waits for the rep to start script generation", async ({
   const panel = page.getByRole("region", { name: "Lead preparation" });
   const preparation = panel.getByRole("listitem").filter({ hasText: list });
   await expect(preparation).toContainText("1 awaiting generation");
-  await page.getByLabel("Search leads").fill("Dana Reyes");
-  await page.getByRole("button", { name: "Search lead history" }).click();
-  await page
-    .getByRole("button", { name: "Open lead Dana Reyes" })
-    .first()
-    .click();
-  const packet = page.getByRole("dialog", { name: "Lead packet" });
+  const packet = await openLeadPacket(page, "Dana Reyes");
   await expect(packet.getByText("Base script preview")).toBeVisible();
   const local = await page.request.post(`${AUTHORITY}/v1/local/session`, {
     headers: { "X-Local-Token": "e2e-local-token" },

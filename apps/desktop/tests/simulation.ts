@@ -119,6 +119,32 @@ export async function openLeads(page: Page) {
   );
 }
 
+/** Search the leads table for one person and open their packet. Rows keep their place by lead, so a
+ * click sent before the search answer renders can land where the row was, not where it moved to. */
+export async function openLeadPacket(page: Page, name: string) {
+  const field = page.getByLabel("Search leads", { exact: true });
+  await field.fill(name);
+  const searched = page.waitForResponse(
+    (r) =>
+      r.url().includes("/v1/workspace/leads?") &&
+      new URL(r.url()).searchParams.get("q") === name,
+  );
+  await field.press("Enter");
+  await searched;
+  // The search button is disabled until the answer's rows have rendered.
+  await expect(
+    page.getByRole("button", { name: "Search lead history" }),
+  ).toBeEnabled();
+  const packet = page.getByRole("dialog", { name: "Lead packet" });
+  await clickUntil(
+    page
+      .getByRole("button", { name: `Open lead ${name}`, exact: true })
+      .first(),
+    () => expect(packet).toBeVisible({ timeout: 5_000 }),
+  );
+  return packet;
+}
+
 export async function importLead(page: Page, name: string, phone: string) {
   await openLeads(page);
   await page

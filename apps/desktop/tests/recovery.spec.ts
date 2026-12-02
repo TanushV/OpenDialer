@@ -1,5 +1,5 @@
 import { expect, test, AUTHORITY } from "./fixtures";
-import { waitForPreparation, openLeads } from "./simulation";
+import { waitForPreparation, openLeads, openLeadPacket } from "./simulation";
 import { openMoreSettings } from "./navigation";
 
 test("number route recovery preserves its original target and does not offer call controls", async ({
@@ -307,11 +307,8 @@ test("an administrator releases a temporary safety hold with a recorded reason",
   });
   expect(held.ok()).toBeTruthy();
   await page.reload();
-  await page.getByRole("button", { name: "Leads", exact: true }).click();
-  await page.getByLabel("Search leads").fill("Hold Fixture");
-  await page.getByRole("button", { name: "Search lead history" }).click();
-  await page.getByRole("button", { name: "Open lead Hold Fixture" }).click();
-  const packet = page.getByRole("dialog", { name: "Lead packet" });
+  await openLeads(page);
+  const packet = await openLeadPacket(page, "Hold Fixture");
   const release = packet.getByRole("button", {
     name: "Release temporary hold",
     exact: true,
